@@ -1,5 +1,4 @@
--- PRO UI AUTO LAYOUT + AUTO SCROLL (NO CHILD RESIZE)
--- TARGET UI: Main.Gears + Main.Seeds
+-- 🔥 FINAL FIXED UI HANDLER (NO CHILD RESIZE, ONLY FRAME RESIZE)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -7,148 +6,125 @@ local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--------------------------------------------------------
+-------------------------------------------------
 -- CONFIG
--------------------------------------------------------
+-------------------------------------------------
+local MAIN_UI = "HUD" -- you said main is HUD
+local TARGET_FRAMES = { "Gears", "Seeds" }
 
-local UI_PARENT = "Main"
-local PANELS = { "Gears", "Seeds" }
+local FRAME_PADDING = 20   -- gap from edges
+local HEIGHT_PERCENT = 0.95 -- how tall the frames are
 
-local UI_PADDING = 20
-local SCROLL_SPEED = 0.08
-local WAIT_BEFORE_REVERSE = 1.3
+-------------------------------------------------
+-- FIND UI
+-------------------------------------------------
+local Main = playerGui:WaitForChild(MAIN_UI)
 
--------------------------------------------------------
--- GET UI ROOT
--------------------------------------------------------
+local frames = {}
 
-local Main = playerGui:WaitForChild(UI_PARENT)
-
-local foundPanels = {}
-
-for _, name in ipairs(PANELS) do
-	local panel = Main:FindFirstChild(name)
-	if panel then table.insert(foundPanels, panel) end
+local function register(frame)
+	if frame and frame:IsA("Frame") and table.find(TARGET_FRAMES, frame.Name) then
+		if not table.find(frames, frame) then
+			table.insert(frames, frame)
+			frame.Visible = true
+		end
+	end
 end
 
-Main.ChildAdded:Connect(function(child)
-	if table.find(PANELS, child.Name) then
-		table.insert(foundPanels, child)
+for _, name in ipairs(TARGET_FRAMES) do
+	register(Main:FindFirstChild(name))
+end
+
+Main.ChildAdded:Connect(register)
+
+-------------------------------------------------
+-- LAYOUT (HALF SCREEN EACH)
+-------------------------------------------------
+local function applyLayout()
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+
+	local screen = cam.ViewportSize
+	local frameWidth = (screen.X / 2) - (FRAME_PADDING * 2)
+	local frameHeight = screen.Y * HEIGHT_PERCENT
+
+	for i, frame in ipairs(frames) do
+		frame.Visible = true
+		frame.AnchorPoint = Vector2.new(i == 1 and 0 or 1, 0.5)
+		
+		frame.Size = UDim2.new(0, frameWidth, 0, frameHeight)
+
+		if i == 1 then
+			frame.Position = UDim2.new(0, FRAME_PADDING, 0.5, 0)       -- LEFT
+		else
+			frame.Position = UDim2.new(1, -FRAME_PADDING, 0.5, 0)     -- RIGHT
+		end
 	end
-end)
+end
 
--------------------------------------------------------
--- POSITION PANELS (HALF SCREEN EACH)
--------------------------------------------------------
+applyLayout()
+workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(applyLayout)
 
-local function updateLayout()
-	local camera = workspace.CurrentCamera
-	if not camera then return end
+-------------------------------------------------
+-- AUTO SCROLL FOR SCROLLING FRAMES
+-------------------------------------------------
+local scrollingFrames = {}
 
-	local size = camera.ViewportSize
-
-	-- each UI takes HALF screen width
-	local width = math.floor(size.X * 0.48)
-	local height = math.floor(size.Y * 0.95)
-
-	for i, panel in ipairs(foundPanels) do
-		for _, ui in ipairs(panel:GetChildren()) do
-			if ui:IsA("Frame") or ui:IsA("ImageLabel") or ui:IsA("ScrollingFrame") then
-				
-				ui.Size = UDim2.new(0, width, 0, height)
-
-				if i == 1 then
-					-- Left screen
-					ui.AnchorPoint = Vector2.new(0, 0.5)
-					ui.Position = UDim2.new(0, UI_PADDING, 0.5, 0)
-				else
-					-- Right screen
-					ui.AnchorPoint = Vector2.new(1, 0.5)
-					ui.Position = UDim2.new(1, -UI_PADDING, 0.5, 0)
+local function trackScrollingFrames()
+	for _, frame in ipairs(frames) do
+		for _, child in ipairs(frame:GetDescendants()) do
+			if child:IsA("ScrollingFrame") then
+				if not table.find(scrollingFrames, child) then
+					table.insert(scrollingFrames, child)
+					child.ScrollingEnabled = true
 				end
-
-				-- DO NOT SCALE CHILDREN ANYMORE
 			end
 		end
 	end
 end
 
-updateLayout()
-workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateLayout)
+trackScrollingFrames()
 
--------------------------------------------------------
--- AUTO SCROLL SYSTEM
--------------------------------------------------------
-
-local scrollingFrames = {}
-
-local function registerScroll(frame)
-	for _, info in ipairs(scrollingFrames) do
-		if info.frame == frame then return end
-	end
-
-	table.insert(scrollingFrames, {
-		frame = frame,
-		layout = frame:FindFirstChildOfClass("UIListLayout") or frame:FindFirstChildOfClass("UIGridLayout")
-	})
-
-	frame.ScrollingEnabled = true
-	frame.ScrollBarThickness = 6
-end
-
-local function scanForScrollingFrames()
-	for _, panel in ipairs(foundPanels) do
-		for _, d in ipairs(panel:GetDescendants()) do
-			if d:IsA("ScrollingFrame") then registerScroll(d) end
-		end
-	end
-end
-
-scanForScrollingFrames()
 task.spawn(function()
 	while true do
-		scanForScrollingFrames()
+		trackScrollingFrames()
 		task.wait(1)
 	end
 end)
 
--------------------------------------------------------
--- AUTOMATIC SMOOTH SCROLL
--------------------------------------------------------
-
-local direction = 1
-local progress = 0
-local paused = false
-local pauseTimer = 0
-
-local function getMaxScroll(entry)
-	local layoutSize = entry.layout and entry.layout.AbsoluteContentSize.Y or entry.frame.CanvasSize.Y.Offset
-	return math.max(0, layoutSize - entry.frame.AbsoluteSize.Y)
-end
+-------------------------------------------------
+-- SMOOTH AUTO SCROLL
+-------------------------------------------------
+local scrollDir = 1
+local scrollVal = 0
+local pause = false
+local PAUSE_TIME = 1.4
+local SPEED = 0.06
 
 RunService.RenderStepped:Connect(function(dt)
-	if paused or #scrollingFrames == 0 then return end
+	if pause then return end
 
-	progress += dt * SCROLL_SPEED * direction
+	scrollVal += dt * SPEED * scrollDir
 
-	if progress >= 1 then
-		progress = 1
-		paused = true
-		task.delay(WAIT_BEFORE_REVERSE, function()
-			paused = false
-			direction = -1
-		end)
-	elseif progress <= 0 then
-		progress = 0
-		paused = true
-		task.delay(WAIT_BEFORE_REVERSE, function()
-			paused = false
-			direction = 1
-		end)
+	for _, sf in ipairs(scrollingFrames) do
+		local content = sf.AbsoluteCanvasSize.Y
+		local maxScroll = math.max(0, content - sf.AbsoluteWindowSize.Y)
+
+		if maxScroll > 0 then
+			sf.CanvasPosition = Vector2.new(0, maxScroll * scrollVal)
+		end
 	end
 
-	for _, entry in ipairs(scrollingFrames) do
-		local maxScroll = getMaxScroll(entry)
-		entry.frame.CanvasPosition = Vector2.new(0, math.clamp(progress * maxScroll, 0, maxScroll))
+	if scrollVal >= 1 then
+		scrollVal = 1
+		pause = true
+		task.delay(PAUSE_TIME, function() pause = false; scrollDir = -1 end)
+
+	elseif scrollVal <= 0 then
+		scrollVal = 0
+		pause = true
+		task.delay(PAUSE_TIME, function() pause = false; scrollDir = 1 end)
 	end
 end)
+
+print("✔ UI Applying Script Loaded Successfully.")
