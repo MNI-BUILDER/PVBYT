@@ -1,5 +1,5 @@
--- 🔥 NEW GAME UI AUTO-MANAGER (Based on previous system)
--- Scans for UIs at Main.Gears and Main.Seeds, attaches auto-scroll + layout logic
+-- PRO UI AUTO LAYOUT + AUTO SCROLL (NO CHILD RESIZE)
+-- TARGET UI: Main.Gears + Main.Seeds
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -7,172 +7,148 @@ local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
----------------------------------------
+-------------------------------------------------------
 -- CONFIG
----------------------------------------
-local UI_PARENT_NAME = "Main" -- Parent where UI Panels exist
-local UI_TARGETS = { "Gears", "Seeds" }
+-------------------------------------------------------
 
-local UI_SCALE = 0.76
+local UI_PARENT = "Main"
+local PANELS = { "Gears", "Seeds" }
+
 local UI_PADDING = 20
-local SCAN_RATE = 1
-local SCROLL_SPEED = 0.1
-local SCROLL_PAUSE_TIME = 1.5
+local SCROLL_SPEED = 0.08
+local WAIT_BEFORE_REVERSE = 1.3
 
----------------------------------------
--- DEBUG (toggle)
----------------------------------------
-local function debug(...)
-	-- print("[AUTO UI]", ...)
+-------------------------------------------------------
+-- GET UI ROOT
+-------------------------------------------------------
+
+local Main = playerGui:WaitForChild(UI_PARENT)
+
+local foundPanels = {}
+
+for _, name in ipairs(PANELS) do
+	local panel = Main:FindFirstChild(name)
+	if panel then table.insert(foundPanels, panel) end
 end
 
----------------------------------------
--- Detect Main UI container
----------------------------------------
-local Main = playerGui:WaitForChild(UI_PARENT_NAME)
-
-local foundUIs = {}
-local function registerUI(ui)
-	if not table.find(foundUIs, ui) then
-		table.insert(foundUIs, ui)
-		debug("UI Registered:", ui.Name)
-	end
-end
-
-for _, name in ipairs(UI_TARGETS) do
-	local found = Main:FindFirstChild(name)
-	if found then
-		registerUI(found)
-	end
-end
-
--- Listen for new UI in Main
 Main.ChildAdded:Connect(function(child)
-	if table.find(UI_TARGETS, child.Name) then
-		registerUI(child)
+	if table.find(PANELS, child.Name) then
+		table.insert(foundPanels, child)
 	end
 end)
 
+-------------------------------------------------------
+-- POSITION PANELS (HALF SCREEN EACH)
+-------------------------------------------------------
 
----------------------------------------
--- AUTO POSITION LOGIC
----------------------------------------
-local layoutPositions = {
-	{anchor = Vector2.new(0, 0), position = UDim2.new(0, UI_PADDING, 0, UI_PADDING)},
-	{anchor = Vector2.new(1, 0), position = UDim2.new(1, -UI_PADDING, 0, UI_PADDING)},
-}
-
-local function updateUILayout()
+local function updateLayout()
 	local camera = workspace.CurrentCamera
 	if not camera then return end
 
-	local viewport = camera.ViewportSize
-	local uiWidth = math.floor(viewport.X * 0.30)
-	local uiHeight = math.floor(viewport.Y * 0.50)
+	local size = camera.ViewportSize
 
-	for index, ui in ipairs(foundUIs) do
-		local settings = layoutPositions[((index - 1) % #layoutPositions) + 1]
+	-- each UI takes HALF screen width
+	local width = math.floor(size.X * 0.48)
+	local height = math.floor(size.Y * 0.95)
 
-		for _, item in ipairs(ui:GetChildren()) do
-			if item:IsA("Frame") or item:IsA("ImageLabel") or item:IsA("ScrollingFrame") then
-				item.AnchorPoint = settings.anchor
-				item.Position = settings.position
-				item.Size = UDim2.new(0, uiWidth, 0, uiHeight)
+	for i, panel in ipairs(foundPanels) do
+		for _, ui in ipairs(panel:GetChildren()) do
+			if ui:IsA("Frame") or ui:IsA("ImageLabel") or ui:IsA("ScrollingFrame") then
+				
+				ui.Size = UDim2.new(0, width, 0, height)
 
-				local scale = item:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", item)
-				scale.Scale = UI_SCALE
+				if i == 1 then
+					-- Left screen
+					ui.AnchorPoint = Vector2.new(0, 0.5)
+					ui.Position = UDim2.new(0, UI_PADDING, 0.5, 0)
+				else
+					-- Right screen
+					ui.AnchorPoint = Vector2.new(1, 0.5)
+					ui.Position = UDim2.new(1, -UI_PADDING, 0.5, 0)
+				end
+
+				-- DO NOT SCALE CHILDREN ANYMORE
 			end
 		end
 	end
 end
 
-updateUILayout()
-workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateUILayout)
+updateLayout()
+workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateLayout)
 
----------------------------------------
--- SCROLLING SYSTEM
----------------------------------------
-local managedFrames = {}
+-------------------------------------------------------
+-- AUTO SCROLL SYSTEM
+-------------------------------------------------------
 
-local function addScrollingFrame(frame)
-	for _, f in ipairs(managedFrames) do
-		if f.frame == frame then return end
+local scrollingFrames = {}
+
+local function registerScroll(frame)
+	for _, info in ipairs(scrollingFrames) do
+		if info.frame == frame then return end
 	end
 
-	table.insert(managedFrames, {
+	table.insert(scrollingFrames, {
 		frame = frame,
-		lay = frame:FindFirstChildOfClass("UIListLayout") or frame:FindFirstChildOfClass("UIGridLayout")
+		layout = frame:FindFirstChildOfClass("UIListLayout") or frame:FindFirstChildOfClass("UIGridLayout")
 	})
 
 	frame.ScrollingEnabled = true
-	frame.ScrollBarThickness = 8
-	debug("Scrolling Attached:", frame:GetFullName())
+	frame.ScrollBarThickness = 6
 end
 
-local function scanScrollingFrames()
-	for _, ui in ipairs(foundUIs) do
-		for _, d in ipairs(ui:GetDescendants()) do
-			if d:IsA("ScrollingFrame") then
-				addScrollingFrame(d)
-			end
+local function scanForScrollingFrames()
+	for _, panel in ipairs(foundPanels) do
+		for _, d in ipairs(panel:GetDescendants()) do
+			if d:IsA("ScrollingFrame") then registerScroll(d) end
 		end
 	end
 end
 
-scanScrollingFrames()
-
+scanForScrollingFrames()
 task.spawn(function()
 	while true do
-		scanScrollingFrames()
-		task.wait(SCAN_RATE)
+		scanForScrollingFrames()
+		task.wait(1)
 	end
 end)
 
+-------------------------------------------------------
+-- AUTOMATIC SMOOTH SCROLL
+-------------------------------------------------------
 
----------------------------------------
--- AUTO SCROLL BEHAVIOR
----------------------------------------
-local scrollDirection = 1
-local scrollProgress = 0
+local direction = 1
+local progress = 0
 local paused = false
 local pauseTimer = 0
 
-local function getContentSize(entry)
-	if entry.lay then return entry.lay.AbsoluteContentSize.Y end
-	return entry.frame.CanvasSize.Y.Offset
-end
-
 local function getMaxScroll(entry)
-	return math.max(0, getContentSize(entry) - entry.frame.AbsoluteSize.Y)
+	local layoutSize = entry.layout and entry.layout.AbsoluteContentSize.Y or entry.frame.CanvasSize.Y.Offset
+	return math.max(0, layoutSize - entry.frame.AbsoluteSize.Y)
 end
 
 RunService.RenderStepped:Connect(function(dt)
-	if paused or #managedFrames == 0 then return end
+	if paused or #scrollingFrames == 0 then return end
 
-	scrollProgress += dt * SCROLL_SPEED * scrollDirection
+	progress += dt * SCROLL_SPEED * direction
 
-	if scrollProgress >= 1 then
-		scrollProgress = 1
+	if progress >= 1 then
+		progress = 1
 		paused = true
-	elseif scrollProgress <= 0 then
-		scrollProgress = 0
-		paused = true
-	end
-
-	if paused then
-		task.delay(SCROLL_PAUSE_TIME, function()
-			scrollDirection *= -1
+		task.delay(WAIT_BEFORE_REVERSE, function()
 			paused = false
+			direction = -1
+		end)
+	elseif progress <= 0 then
+		progress = 0
+		paused = true
+		task.delay(WAIT_BEFORE_REVERSE, function()
+			paused = false
+			direction = 1
 		end)
 	end
 
-	for _, entry in ipairs(managedFrames) do
+	for _, entry in ipairs(scrollingFrames) do
 		local maxScroll = getMaxScroll(entry)
-		if maxScroll > 0 then
-			entry.frame.CanvasPosition = Vector2.new(0, math.clamp(scrollProgress * maxScroll, 0, maxScroll))
-		end
+		entry.frame.CanvasPosition = Vector2.new(0, math.clamp(progress * maxScroll, 0, maxScroll))
 	end
 end)
-
-
-debug("📦 NEW UI AUTO-MANAGER READY.")
