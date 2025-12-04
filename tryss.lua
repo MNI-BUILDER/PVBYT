@@ -1,4 +1,6 @@
--- 🔥 FINAL FIXED UI HANDLER (NO CHILD RESIZE, ONLY FRAME RESIZE)
+-- =========================
+-- DEBUG + FUNCTIONAL UI SCRIPT
+-- =========================
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -6,125 +8,144 @@ local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--------------------------------------------------
--- CONFIG
--------------------------------------------------
-local MAIN_UI = "HUD" -- you said main is HUD
-local TARGET_FRAMES = { "Gears", "Seeds" }
+local MAIN_UI = "HUD"
+local TARGETS = {"Gears", "Seeds"}
 
-local FRAME_PADDING = 20   -- gap from edges
-local HEIGHT_PERCENT = 0.95 -- how tall the frames are
+print("🔍 UI Script Loaded. Searching for HUD...")
 
--------------------------------------------------
--- FIND UI
--------------------------------------------------
-local Main = playerGui:WaitForChild(MAIN_UI)
+-- // GET HUD
+local Hud = playerGui:WaitForChild(MAIN_UI, 5)
+
+if Hud then
+	print("✔ Found HUD:", Hud.Name)
+else
+	warn("❌ HUD NOT FOUND in PlayerGui. Script STOPPED.")
+	return
+end
 
 local frames = {}
 
-local function register(frame)
-	if frame and frame:IsA("Frame") and table.find(TARGET_FRAMES, frame.Name) then
-		if not table.find(frames, frame) then
-			table.insert(frames, frame)
-			frame.Visible = true
-		end
+-- // FIND GEAR + SEEDS
+for _, name in ipairs(TARGETS) do
+	local frame = Hud:FindFirstChild(name)
+
+	if frame then
+		print("✔ Found UI Frame:", frame.Name)
+		frame.Visible = true
+		table.insert(frames, frame)
+	else
+		warn("⚠ Could NOT find:", name)
 	end
 end
 
-for _, name in ipairs(TARGET_FRAMES) do
-	register(Main:FindFirstChild(name))
+if #frames == 0 then
+	warn("❌ No valid UI frames found. Nothing to manage.")
+	return
 end
 
-Main.ChildAdded:Connect(register)
 
--------------------------------------------------
--- LAYOUT (HALF SCREEN EACH)
--------------------------------------------------
-local function applyLayout()
+-- =========================
+-- POSITIONING
+-- =========================
+
+local function updateLayout()
 	local cam = workspace.CurrentCamera
 	if not cam then return end
 
 	local screen = cam.ViewportSize
-	local frameWidth = (screen.X / 2) - (FRAME_PADDING * 2)
-	local frameHeight = screen.Y * HEIGHT_PERCENT
+	local width = (screen.X / 2) - 40
+	local height = screen.Y * 0.9
+
+	print("📐 Updating layout... Screen:", screen)
 
 	for i, frame in ipairs(frames) do
 		frame.Visible = true
-		frame.AnchorPoint = Vector2.new(i == 1 and 0 or 1, 0.5)
-		
-		frame.Size = UDim2.new(0, frameWidth, 0, frameHeight)
+		frame.Size = UDim2.new(0, width, 0, height)
 
 		if i == 1 then
-			frame.Position = UDim2.new(0, FRAME_PADDING, 0.5, 0)       -- LEFT
+			frame.Position = UDim2.new(0, 20, 0.5, -height/2)
+			print("⬅ Positioned:", frame.Name, "(LEFT)")
 		else
-			frame.Position = UDim2.new(1, -FRAME_PADDING, 0.5, 0)     -- RIGHT
+			frame.Position = UDim2.new(1, -width - 20, 0.5, -height/2)
+			print("➡ Positioned:", frame.Name, "(RIGHT)")
 		end
 	end
 end
 
-applyLayout()
-workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(applyLayout)
+updateLayout()
 
--------------------------------------------------
--- AUTO SCROLL FOR SCROLLING FRAMES
--------------------------------------------------
-local scrollingFrames = {}
+workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+	print("📺 Screen resized — updating layout.")
+	updateLayout()
+end)
 
-local function trackScrollingFrames()
-	for _, frame in ipairs(frames) do
-		for _, child in ipairs(frame:GetDescendants()) do
-			if child:IsA("ScrollingFrame") then
-				if not table.find(scrollingFrames, child) then
-					table.insert(scrollingFrames, child)
-					child.ScrollingEnabled = true
+
+-- =========================
+-- SCROLLING
+-- =========================
+
+local scrollFrames = {}
+
+local function detectScrollingFrames()
+	for _, f in ipairs(frames) do
+		for _, d in ipairs(f:GetDescendants()) do
+			if d:IsA("ScrollingFrame") then
+				if not table.find(scrollFrames, d) then
+					table.insert(scrollFrames, d)
+					d.ScrollingEnabled = true
+					d.ScrollBarThickness = 6
+					print("🧾 Registered scrolling frame:", d:GetFullName())
 				end
 			end
 		end
 	end
 end
 
-trackScrollingFrames()
+detectScrollingFrames()
 
 task.spawn(function()
 	while true do
-		trackScrollingFrames()
+		detectScrollingFrames()
 		task.wait(1)
 	end
 end)
 
--------------------------------------------------
--- SMOOTH AUTO SCROLL
--------------------------------------------------
-local scrollDir = 1
-local scrollVal = 0
-local pause = false
-local PAUSE_TIME = 1.4
+
+-- =========================
+-- AUTO SCROLL ENGINE
+-- =========================
+
+local scroll = 0
+local direction = 1
 local SPEED = 0.06
+local PAUSE_TIME = 1.2
+local waiting = false
 
 RunService.RenderStepped:Connect(function(dt)
-	if pause then return end
+	if waiting or #scrollFrames == 0 then return end
 
-	scrollVal += dt * SPEED * scrollDir
+	scroll += direction * dt * SPEED
 
-	for _, sf in ipairs(scrollingFrames) do
-		local content = sf.AbsoluteCanvasSize.Y
-		local maxScroll = math.max(0, content - sf.AbsoluteWindowSize.Y)
-
-		if maxScroll > 0 then
-			sf.CanvasPosition = Vector2.new(0, maxScroll * scrollVal)
-		end
+	if scroll >= 1 then
+		scroll = 1
+		waiting = true
+		task.delay(PAUSE_TIME, function()
+			waiting = false
+			direction = -1
+		end)
+	elseif scroll <= 0 then
+		scroll = 0
+		waiting = true
+		task.delay(PAUSE_TIME, function()
+			waiting = false
+			direction = 1
+		end)
 	end
 
-	if scrollVal >= 1 then
-		scrollVal = 1
-		pause = true
-		task.delay(PAUSE_TIME, function() pause = false; scrollDir = -1 end)
-
-	elseif scrollVal <= 0 then
-		scrollVal = 0
-		pause = true
-		task.delay(PAUSE_TIME, function() pause = false; scrollDir = 1 end)
+	for _, sf in ipairs(scrollFrames) do
+		local max = math.max(0, sf.AbsoluteCanvasSize.Y - sf.AbsoluteWindowSize.Y)
+		sf.CanvasPosition = Vector2.new(0, max * scroll)
 	end
 end)
 
-print("✔ UI Applying Script Loaded Successfully.")
+print("✅ UI Manager fully active.")
